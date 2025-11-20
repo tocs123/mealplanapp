@@ -1,93 +1,110 @@
 import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Plus, ArrowLeft } from "lucide-react";
 import SupermarketCard from "@/components/SupermarketCard";
 import SupermarketDialog from "@/components/SupermarketDialog";
 import ItemDialog from "@/components/ItemDialog";
 import ItemsTable from "@/components/ItemsTable";
-
-// todo: remove mock functionality
-const MOCK_SUPERMARKETS = [
-  { id: "1", name: "Tesco", itemCount: 42 },
-  { id: "2", name: "Sainsbury's", itemCount: 38 },
-  { id: "3", name: "ASDA", itemCount: 35 },
-];
-
-// todo: remove mock functionality
-const MOCK_ITEMS: Record<string, any[]> = {
-  "1": [
-    { id: "1", name: "Milk (2L)", price: 1.20 },
-    { id: "2", name: "Bread (White)", price: 0.95 },
-    { id: "3", name: "Eggs (12 pack)", price: 2.50 },
-  ],
-  "2": [],
-  "3": [],
-};
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import type { Supermarket, Item } from "@shared/schema";
 
 export default function SupermarketsPage() {
-  const [supermarkets, setSupermarkets] = useState(MOCK_SUPERMARKETS); // todo: remove mock functionality
-  const [items, setItems] = useState(MOCK_ITEMS); // todo: remove mock functionality
+  const { toast } = useToast();
   const [supermarketDialogOpen, setSupermarketDialogOpen] = useState(false);
   const [itemDialogOpen, setItemDialogOpen] = useState(false);
   const [selectedSupermarket, setSelectedSupermarket] = useState<string | null>(null);
+  const [editingItem, setEditingItem] = useState<{ id: string; name: string; price: number } | null>(null);
+
+  const { data: supermarkets = [], isLoading: loadingSupermarkets } = useQuery<Supermarket[]>({
+    queryKey: ["/api/supermarkets"],
+  });
+
+  const { data: allItems = [] } = useQuery<Item[]>({
+    queryKey: ["/api/items"],
+  });
+
+  const { data: items = [], isLoading: loadingItems } = useQuery<Item[]>({
+    queryKey: ["/api/supermarkets", selectedSupermarket, "items"],
+    enabled: !!selectedSupermarket,
+  });
+
+  const createSupermarketMutation = useMutation({
+    mutationFn: (name: string) => apiRequest("POST", "/api/supermarkets", { name }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/supermarkets"] });
+      setSupermarketDialogOpen(false);
+      toast({ title: "Supermarket created successfully" });
+    },
+  });
+
+  const deleteSupermarketMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/supermarkets/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/supermarkets"] });
+      toast({ title: "Supermarket deleted" });
+    },
+  });
+
+  const createItemMutation = useMutation({
+    mutationFn: (data: { name: string; price: number; supermarketId: string }) =>
+      apiRequest("POST", "/api/items", data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/supermarkets", selectedSupermarket, "items"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items"] });
+      setItemDialogOpen(false);
+      setEditingItem(null);
+      toast({ title: "Item added successfully" });
+    },
+  });
+
+  const updateItemMutation = useMutation({
+    mutationFn: ({ id, ...data }: { id: string; name: string; price: number }) =>
+      apiRequest("PATCH", `/api/items/${id}`, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/supermarkets", selectedSupermarket, "items"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items"] });
+      setItemDialogOpen(false);
+      setEditingItem(null);
+      toast({ title: "Item updated successfully" });
+    },
+  });
+
+  const deleteItemMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/items/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/supermarkets", selectedSupermarket, "items"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/items"] });
+      toast({ title: "Item deleted" });
+    },
+  });
 
   const handleCreateSupermarket = (name: string) => {
-    const newSupermarket = {
-      id: Date.now().toString(),
-      name,
-      itemCount: 0,
-    };
-    setSupermarkets([...supermarkets, newSupermarket]);
-    setItems({ ...items, [newSupermarket.id]: [] });
-    setSupermarketDialogOpen(false);
-    console.log("Created supermarket:", name);
+    createSupermarketMutation.mutate(name);
   };
 
   const handleDeleteSupermarket = (id: string) => {
-    setSupermarkets(supermarkets.filter((s) => s.id !== id));
-    const newItems = { ...items };
-    delete newItems[id];
-    setItems(newItems);
-    console.log("Deleted supermarket:", id);
+    deleteSupermarketMutation.mutate(id);
   };
 
-  const handleAddItem = (name: string, price: number) => {
+  const handleSaveItem = (name: string, price: number) => {
     if (!selectedSupermarket) return;
-    const newItem = {
-      id: Date.now().toString(),
-      name,
-      price,
-    };
-    setItems({
-      ...items,
-      [selectedSupermarket]: [...(items[selectedSupermarket] || []), newItem],
-    });
-    setSupermarkets(
-      supermarkets.map((s) =>
-        s.id === selectedSupermarket
-          ? { ...s, itemCount: (items[selectedSupermarket]?.length || 0) + 1 }
-          : s
-      )
-    );
-    setItemDialogOpen(false);
-    console.log("Added item:", { name, price });
+    
+    if (editingItem) {
+      updateItemMutation.mutate({ id: editingItem.id, name, price });
+    } else {
+      createItemMutation.mutate({ name, price, supermarketId: selectedSupermarket });
+    }
   };
 
   const handleDeleteItem = (itemId: string) => {
-    if (!selectedSupermarket) return;
-    setItems({
-      ...items,
-      [selectedSupermarket]: items[selectedSupermarket].filter((i) => i.id !== itemId),
-    });
-    setSupermarkets(
-      supermarkets.map((s) =>
-        s.id === selectedSupermarket ? { ...s, itemCount: s.itemCount - 1 } : s
-      )
-    );
-    console.log("Deleted item:", itemId);
+    deleteItemMutation.mutate(itemId);
   };
 
   const currentSupermarket = supermarkets.find((s) => s.id === selectedSupermarket);
+  const itemCount = (supermarketId: string) => 
+    allItems.filter(i => i.supermarketId === supermarketId).length;
 
   if (selectedSupermarket && currentSupermarket) {
     return (
@@ -107,23 +124,42 @@ export default function SupermarketsPage() {
               Manage items and prices for this supermarket
             </p>
           </div>
-          <Button onClick={() => setItemDialogOpen(true)} data-testid="button-add-item">
+          <Button 
+            onClick={() => {
+              setEditingItem(null);
+              setItemDialogOpen(true);
+            }} 
+            data-testid="button-add-item"
+            disabled={createItemMutation.isPending}
+          >
             <Plus className="h-4 w-4 mr-2" />
             Add Item
           </Button>
         </div>
 
-        <ItemsTable
-          items={items[selectedSupermarket] || []}
-          onEdit={(item) => console.log("Edit item:", item)}
-          onDelete={handleDeleteItem}
-        />
+        {loadingItems ? (
+          <div className="text-center py-8 text-muted-foreground">Loading items...</div>
+        ) : (
+          <ItemsTable
+            items={items}
+            onEdit={(item) => {
+              setEditingItem({ id: item.id, name: item.name, price: item.price });
+              setItemDialogOpen(true);
+            }}
+            onDelete={handleDeleteItem}
+          />
+        )}
 
         <ItemDialog
           open={itemDialogOpen}
-          onOpenChange={setItemDialogOpen}
+          onOpenChange={(open) => {
+            setItemDialogOpen(open);
+            if (!open) setEditingItem(null);
+          }}
           supermarketName={currentSupermarket.name}
-          onSubmit={handleAddItem}
+          initialItem={editingItem ? { name: editingItem.name, price: editingItem.price } : undefined}
+          mode={editingItem ? "edit" : "create"}
+          onSubmit={handleSaveItem}
         />
       </div>
     );
@@ -141,31 +177,40 @@ export default function SupermarketsPage() {
         <Button
           onClick={() => setSupermarketDialogOpen(true)}
           data-testid="button-create-supermarket"
+          disabled={createSupermarketMutation.isPending}
         >
           <Plus className="h-4 w-4 mr-2" />
           Add Supermarket
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {supermarkets.map((supermarket) => (
-          <SupermarketCard
-            key={supermarket.id}
-            {...supermarket}
-            onEdit={() => console.log("Edit:", supermarket.id)}
-            onDelete={() => handleDeleteSupermarket(supermarket.id)}
-            onAddItem={() => {
-              setSelectedSupermarket(supermarket.id);
-              setItemDialogOpen(true);
-            }}
-          />
-        ))}
-      </div>
+      {loadingSupermarkets ? (
+        <div className="text-center py-12 text-muted-foreground">Loading...</div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {supermarkets.map((supermarket) => (
+              <SupermarketCard
+                key={supermarket.id}
+                {...supermarket}
+                itemCount={itemCount(supermarket.id)}
+                onEdit={() => console.log("Edit:", supermarket.id)}
+                onDelete={() => handleDeleteSupermarket(supermarket.id)}
+                onAddItem={() => {
+                  setSelectedSupermarket(supermarket.id);
+                  setEditingItem(null);
+                  setItemDialogOpen(true);
+                }}
+              />
+            ))}
+          </div>
 
-      {supermarkets.length === 0 && (
-        <div className="text-center py-12 text-muted-foreground">
-          <p>No supermarkets yet. Add your first supermarket to get started!</p>
-        </div>
+          {supermarkets.length === 0 && (
+            <div className="text-center py-12 text-muted-foreground">
+              <p>No supermarkets yet. Add your first supermarket to get started!</p>
+            </div>
+          )}
+        </>
       )}
 
       <SupermarketDialog

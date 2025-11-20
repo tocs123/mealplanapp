@@ -1,65 +1,75 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import ShoppingList from "@/components/ShoppingList";
 import PriceComparison from "@/components/PriceComparison";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-// todo: remove mock functionality
-const MOCK_SHOPPING_ITEMS = [
-  { id: "1", name: "Milk (2L)", quantity: 2, pricePerUnit: 1.20, totalPrice: 2.40, checked: false },
-  { id: "2", name: "Bread (White)", quantity: 3, pricePerUnit: 0.95, totalPrice: 2.85, checked: false },
-  { id: "3", name: "Eggs (12 pack)", quantity: 1, pricePerUnit: 2.50, totalPrice: 2.50, checked: false },
-  { id: "4", name: "Chicken Breast (500g)", quantity: 2, pricePerUnit: 4.99, totalPrice: 9.98, checked: false },
-  { id: "5", name: "Pasta (500g)", quantity: 2, pricePerUnit: 0.85, totalPrice: 1.70, checked: false },
-];
+interface ShoppingListItem {
+  id: string;
+  name: string;
+  quantity: number;
+  pricePerUnit: number;
+  totalPrice: number;
+  checked?: boolean;
+}
 
-// todo: remove mock functionality
-const MOCK_COMPARISONS = [
-  {
-    supermarketId: "1",
-    supermarketName: "Tesco",
-    items: MOCK_SHOPPING_ITEMS.map((item) => ({
-      name: item.name,
-      quantity: item.quantity,
-      price: item.pricePerUnit,
-    })),
-    totalCost: 19.43,
-    missingItems: [],
-  },
-  {
-    supermarketId: "2",
-    supermarketName: "Sainsbury's",
-    items: MOCK_SHOPPING_ITEMS.slice(0, 4).map((item) => ({
-      name: item.name,
-      quantity: item.quantity,
-      price: item.pricePerUnit + 0.10,
-    })),
-    totalCost: 17.93,
-    missingItems: ["Pasta (500g)"],
-  },
-  {
-    supermarketId: "3",
-    supermarketName: "ASDA",
-    items: MOCK_SHOPPING_ITEMS.map((item) => ({
-      name: item.name,
-      quantity: item.quantity,
-      price: item.pricePerUnit - 0.05,
-    })),
-    totalCost: 18.18,
-    missingItems: [],
-  },
-];
+interface SupermarketComparison {
+  supermarketId: string;
+  supermarketName: string;
+  items: Array<{
+    name: string;
+    quantity: number;
+    price: number;
+    totalPrice: number;
+  }>;
+  totalCost: number;
+  missingItems: string[];
+}
+
+interface ShoppingListResponse {
+  shoppingList: ShoppingListItem[];
+  comparisons: SupermarketComparison[];
+}
 
 export default function ShoppingListPage() {
-  const [items, setItems] = useState(MOCK_SHOPPING_ITEMS); // todo: remove mock functionality
+  const [checkedItems, setCheckedItems] = useState<Set<string>>(new Set());
+
+  const { data, isLoading } = useQuery<ShoppingListResponse>({
+    queryKey: ["/api/shopping-list"],
+  });
 
   const handleToggleItem = (id: string) => {
-    setItems(
-      items.map((item) =>
-        item.id === id ? { ...item, checked: !item.checked } : item
-      )
-    );
-    console.log("Toggled item:", id);
+    setCheckedItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   };
+
+  const items = (data?.shoppingList || []).map(item => ({
+    ...item,
+    checked: checkedItems.has(item.id),
+  }));
+
+  const comparisons = data?.comparisons || [];
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-3xl font-bold">Shopping List</h1>
+          <p className="text-muted-foreground mt-1">
+            View your consolidated shopping list and compare prices
+          </p>
+        </div>
+        <div className="text-center py-12 text-muted-foreground">Loading...</div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -82,7 +92,7 @@ export default function ShoppingListPage() {
 
         <TabsContent value="compare" className="mt-6">
           <PriceComparison
-            comparisons={MOCK_COMPARISONS} // todo: remove mock functionality
+            comparisons={comparisons}
             onSelectSupermarket={(id) => console.log("Selected supermarket:", id)}
           />
         </TabsContent>

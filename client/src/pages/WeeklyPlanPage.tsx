@@ -1,60 +1,103 @@
 import { useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import WeeklyCalendar from "@/components/WeeklyCalendar";
 import MealSelector from "@/components/MealSelector";
 import { Card, CardContent } from "@/components/ui/card";
 import { CalendarDays, DollarSign } from "lucide-react";
+import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import type { Meal, WeeklyPlan, Item } from "@shared/schema";
 
-// todo: remove mock functionality
-const MOCK_MEALS = [
-  { id: "1", name: "Spaghetti Carbonara", ingredientCount: 8, estimatedCost: 12.45 },
-  { id: "2", name: "Chicken Curry", ingredientCount: 12, estimatedCost: 15.80 },
-  { id: "3", name: "Fish & Chips", ingredientCount: 5, estimatedCost: 9.99 },
-  { id: "4", name: "Roast Dinner", ingredientCount: 15, estimatedCost: 22.50 },
-  { id: "5", name: "Vegetable Stir Fry", ingredientCount: 10, estimatedCost: 8.50 },
-];
-
-// todo: remove mock functionality
-const INITIAL_WEEK: any = {
-  Monday: [MOCK_MEALS[0]],
-  Tuesday: [],
-  Wednesday: [MOCK_MEALS[1]],
-  Thursday: [],
-  Friday: [MOCK_MEALS[2]],
-  Saturday: [],
-  Sunday: [MOCK_MEALS[3]],
-};
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 export default function WeeklyPlanPage() {
-  const [weekMeals, setWeekMeals] = useState(INITIAL_WEEK); // todo: remove mock functionality
+  const { toast } = useToast();
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+
+  const { data: meals = [] } = useQuery<Meal[]>({
+    queryKey: ["/api/meals"],
+  });
+
+  const { data: weeklyPlans = [] } = useQuery<WeeklyPlan[]>({
+    queryKey: ["/api/weekly-plans"],
+  });
+
+  const { data: items = [] } = useQuery<Item[]>({
+    queryKey: ["/api/items"],
+  });
+
+  const addPlanMutation = useMutation({
+    mutationFn: (data: { day: string; mealId: string }) =>
+      apiRequest("POST", "/api/weekly-plans", data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/weekly-plans"] });
+      toast({ title: "Meal added to weekly plan" });
+    },
+  });
+
+  const deletePlanMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/weekly-plans/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/weekly-plans"] });
+      toast({ title: "Meal removed from plan" });
+    },
+  });
 
   const handleAddMeal = (day: string) => {
     setSelectedDay(day);
     setSelectorOpen(true);
   };
 
-  const handleSelectMeal = (meal: any) => {
+  const handleSelectMeal = (meal: Meal) => {
     if (!selectedDay) return;
-    setWeekMeals({
-      ...weekMeals,
-      [selectedDay]: [...(weekMeals[selectedDay] || []), meal],
-    });
-    console.log("Added meal to", selectedDay, meal);
+    addPlanMutation.mutate({ day: selectedDay, mealId: meal.id });
   };
 
   const handleRemoveMeal = (day: string, mealId: string) => {
-    setWeekMeals({
-      ...weekMeals,
-      [day]: weekMeals[day].filter((m: any) => m.id !== mealId),
-    });
-    console.log("Removed meal", mealId, "from", day);
+    const plan = weeklyPlans.find(p => p.day === day && p.mealId === mealId);
+    if (plan) {
+      deletePlanMutation.mutate(plan.id);
+    }
   };
 
-  const totalMeals = Object.values(weekMeals).flat().length;
-  const totalCost = Object.values(weekMeals)
-    .flat()
-    .reduce((sum: number, meal: any) => sum + (meal.estimatedCost || 0), 0);
+  const calculateEstimatedCost = (meal: Meal): number => {
+    let total = 0;
+    for (const ingredient of meal.ingredients) {
+      const matchingItems = items.filter(item => item.name === ingredient.itemName);
+      if (matchingItems.length > 0) {
+        const avgPrice = matchingItems.reduce((sum, item) => sum + item.price, 0) / matchingItems.length;
+        total += avgPrice * ingredient.quantity;
+      }
+    }
+    return total;
+  };
+
+  const weekMeals = DAYS.reduce((acc, day) => {
+    const dayPlans = weeklyPlans.filter(p => p.day === day);
+    acc[day] = dayPlans.map(plan => {
+      const meal = meals.find(m => m.id === plan.mealId);
+      return meal ? {
+        id: meal.id,
+        name: meal.name,
+        ingredientCount: meal.ingredients.length,
+        estimatedCost: calculateEstimatedCost(meal),
+      } : null;
+    }).filter(Boolean) as any[];
+    return acc;
+  }, {} as Record<string, any[]>);
+
+  const totalMeals = weeklyPlans.length;
+  const totalCost = weeklyPlans.reduce((sum, plan) => {
+    const meal = meals.find(m => m.id === plan.mealId);
+    return sum + (meal ? calculateEstimatedCost(meal) : 0);
+  }, 0);
+
+  const mealsWithCosts = meals.map(meal => ({
+    ...meal,
+    ingredientCount: meal.ingredients.length,
+    estimatedCost: calculateEstimatedCost(meal),
+  }));
 
   return (
     <div className="space-y-6">
@@ -108,9 +151,9 @@ export default function WeeklyPlanPage() {
       <MealSelector
         open={selectorOpen}
         onOpenChange={setSelectorOpen}
-        meals={MOCK_MEALS} // todo: remove mock functionality
+        meals={mealsWithCosts as any}
         day={selectedDay || undefined}
-        onSelectMeal={handleSelectMeal}
+        onSelectMeal={handleSelectMeal as any}
       />
     </div>
   );
